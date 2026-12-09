@@ -6,6 +6,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "vm.h"
+#include "vmstat.h"
 
 uint64
 sys_exit(void)
@@ -109,4 +110,34 @@ sys_uptime(void)
   xticks = ticks;
   release(&tickslock);
   return xticks;
+}
+
+// print the calling process's page table (A3 Part 1a).
+uint64
+sys_vmprint(void)
+{
+  vmprint(myproc()->pagetable);
+  return 0;
+}
+
+// fill a struct vmstat for the calling process and copy it to
+// the user address in argument 0 (A3 Part 1b).
+// returns 0, or -1 if the copy fails.
+uint64
+sys_vmstat(void)
+{
+  uint64 addr;
+  struct proc *p = myproc();
+  struct vmstat st;
+
+  argaddr(0, &addr);
+
+  st.sz = p->sz;
+  vmstat_count(p->pagetable, p->sz, &st.resident, &st.ptpages);
+  st.lazy = PGROUNDUP(p->sz) / PGSIZE - st.resident;
+  st.freepages = kfreepages();
+
+  if (copyout(p->pagetable, p->sz, addr, (char *)&st, sizeof(st)) < 0)
+    return -1;
+  return 0;
 }

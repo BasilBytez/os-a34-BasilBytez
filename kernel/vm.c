@@ -489,3 +489,100 @@ ismapped(pagetable_t pagetable, uint64 va)
   }
   return 0;
 }
+
+// ---------------------------------------------------------------
+// A3 Part 1: inspecting page tables.
+// ---------------------------------------------------------------
+
+// The trampoline and trapframe pages are mapped at the top two pages;
+// vmprint does not show them.
+#define VMPRINT_LIMIT (MAXVA - 2 * PGSIZE)
+
+// Print the valid PTEs of the page-table page pt, which sits at the
+// given level (2 = root, 0 = leaf level) and maps virtual addresses
+// starting at base. Recurses into lower-level page-table pages,
+// so the output is depth first, in index order.
+static void
+vmprint_level(pagetable_t pt, int level, uint64 base)
+{
+  static char *indent[] = {"| | | ", "| | ", "| "}; // by level
+
+  for (int i = 0; i < 512; i++) {
+    pte_t pte = pt[i];
+    uint64 va = base + ((uint64)i << PXSHIFT(level));
+    uint64 pa = PTE2PA(pte);
+
+    // entries are in increasing va order, so nothing after this
+    // point is below the limit either.
+    if (va >= VMPRINT_LIMIT)
+      break;
+    if ((pte & PTE_V) == 0)
+      continue;
+
+    if (pte & (PTE_R | PTE_W | PTE_X)) {
+      // leaf: also show the RWXU flags.
+      char flags[5];
+      flags[0] = (pte & PTE_R) ? 'R' : '-';
+      flags[1] = (pte & PTE_W) ? 'W' : '-';
+      flags[2] = (pte & PTE_X) ? 'X' : '-';
+      flags[3] = (pte & PTE_U) ? 'U' : '-';
+      flags[4] = '\0';
+      printk("%s%d va=0x%016lx pte=0x%016lx pa=0x%016lx %s\n", indent[level],
+             i, va, pte, pa, flags);
+    } else {
+      printk("%s%d va=0x%016lx pte=0x%016lx pa=0x%016lx\n", indent[level], i,
+             va, pte, pa);
+      if (level > 0)
+        vmprint_level((pagetable_t)pa, level - 1, va);
+    }
+  }
+}
+
+// Print the page table pt: its root address, then one line per
+// valid PTE (see vmprint_level).
+void
+vmprint(pagetable_t pt)
+{
+  printk("root 0x%016lx\n", (uint64)pt);
+  vmprint_level(pt, 2, 0);
+}
+
+// Walk the page-table page pt (at the given level, mapping
+// addresses from base). Adds the number of page-table pages
+// (this one and all below it) to *ptpages, and the number of
+// mapped pages below sz to *resident. sz must be page aligned.
+static void
+vmstat_level(pagetable_t pt, int level, uint64 base, uint64 sz,
+             uint64 *resident, uint64 *ptpages)
+{
+  *ptpages += 1;
+  for (int i = 0; i < 512; i++) {
+    pte_t pte = pt[i];
+    uint64 va = base + ((uint64)i << PXSHIFT(level));
+
+    if ((pte & PTE_V) == 0)
+      continue;
+    if (level > 0 && (pte & (PTE_R | PTE_W | PTE_X)) == 0) {
+      // points to a lower-level page-table page.
+      vmstat_level((pagetable_t)PTE2PA(pte), level - 1, va, sz, resident,
+                   ptpages);
+    } else if (va < sz) {
+      // leaf. xv6 only makes 4 KB leaves, but count a larger
+      // (superpage) leaf correctly too: only its pages below sz.
+      uint64 npages = 1L << (9 * level);
+      uint64 below = (sz - va) / PGSIZE;
+      *resident += (below < npages) ? below : npages;
+    }
+  }
+}
+
+// Count, for the user page table pt of a process of size sz:
+// the user pages below sz that are mapped (*resident), and the
+// page-table pages, including the root (*ptpages).
+void
+vmstat_count(pagetable_t pt, uint64 sz, uint64 *resident, uint64 *ptpages)
+{
+  *resident = 0;
+  *ptpages = 0;
+  vmstat_level(pt, 2, 0, PGROUNDUP(sz), resident, ptpages);
+}

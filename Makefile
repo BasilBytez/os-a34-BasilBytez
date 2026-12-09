@@ -59,6 +59,7 @@ CC = $(TOOLPREFIX)gcc
 LD = $(TOOLPREFIX)ld
 OBJCOPY = $(TOOLPREFIX)objcopy
 OBJDUMP = $(TOOLPREFIX)objdump
+AR = $(TOOLPREFIX)ar
 
 # Deterministic builds.
 DETFLAGS = -ffile-prefix-map=$(CURDIR)=.
@@ -101,7 +102,11 @@ $K/%.o: $K/%.S
 tags: $(OBJS)
 	etags kernel/*.S kernel/*.c
 
-ULIB = $U/ulib.o $U/usys.o $U/printf.o $U/umalloc.o
+# The user-level thread library (uthread.c, uthread_switch.S) is an
+# archive, so the linker pulls it into a program only if the program
+# uses threads.
+UTHREAD = $U/uthread.o $U/uthread_switch.o
+ULIB = $U/ulib.o $U/usys.o $U/printf.o $U/umalloc.o $U/libuthread.a
 
 _%: %.o $(ULIB) $U/user.ld
 	$(LD) $(LDFLAGS) -T $U/user.ld -o $@ $< $(ULIB)
@@ -113,6 +118,13 @@ $U/usys.S : $U/usys.pl
 
 $U/usys.o : $U/usys.S
 	$(CC) $(CFLAGS) -c -o $U/usys.o $U/usys.S
+
+$U/uthread_switch.o : $U/uthread_switch.S
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$U/libuthread.a : $(UTHREAD)
+	rm -f $@
+	$(AR) rcs $@ $(UTHREAD)
 
 $U/_forktest: $U/forktest.o $(ULIB)
 	# forktest has less library code linked in - needs to be small
@@ -150,6 +162,11 @@ UPROGS=\
 	$U/_forphan\
 	$U/_dorphan\
 	$U/_sync\
+	$U/_pgtbl\
+	$U/_vmstattest\
+	$U/_uthreadtest\
+	$U/_vmprinttest\
+	$U/_uthreadtest2\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
@@ -161,7 +178,7 @@ clean:
 	*/*.o */*.d */*.asm */*.sym \
 	$K/kernel fs.img \
 	mkfs/mkfs .gdbinit \
-        $U/usys.S \
+        $U/usys.S $U/libuthread.a \
 	$(UPROGS)
 
 # try to generate a unique GDB port
